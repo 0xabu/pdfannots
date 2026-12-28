@@ -452,6 +452,8 @@ def process_file(
             if isinstance(pa, pdftypes.PDFObjRef):
                 annot_dict = pdftypes.dict_value(pa)
                 objid = pa.objid
+                if objid in annots_by_objid:  # the same annotation is listed again
+                    continue
             elif isinstance(pa, dict):
                 annot_dict = pa
             else:

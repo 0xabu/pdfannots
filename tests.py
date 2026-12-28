@@ -373,6 +373,14 @@ class AnnotsEntriesWithoutSubtype(ExtractionTestBase):
                          'A comment after two entries that are not annotations')
 
 
+class DuplicateAnnotsEntry(ExtractionTestBase):
+    # /Annots lists the same annotation object twice
+    filename = 'duplicate-annots-entry.pdf'
+
+    def test(self) -> None:
+        self.assertEqual([a.contents for a in self.annots], ['A comment listed twice'])
+
+
 class CaretAnnotations(ExtractionTestBase):
     filename = 'caret.pdf'
 
