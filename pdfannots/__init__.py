@@ -123,6 +123,7 @@ def _mkannotation(
                       in_reply_to_ref=in_reply_to, is_group_child=is_group)
 
 
+# The destination types are defined in the PDF reference (version 1.7), section 8.2.1
 DEST_TARGET_ARGS: typ.Dict[PSLiteral, typ.Tuple[typ.Optional[int], typ.Optional[int]]] = {
     PSLiteralTable.intern(k): v for (k, v) in {
         'XYZ': (2, 3),       # [page /XYZ left top zoom]
@@ -167,16 +168,16 @@ def _get_outlines(doc: PDFDocument) -> typ.Iterator[Outline]:
             continue
 
         # consider targets of the form [page /XYZ left top zoom], [page /FitH top], etc.
-        target_args = DEST_TARGET_ARGS.get(dest[1]) if isinstance(dest[1], PSLiteral) else None
+        target_args = DEST_TARGET_ARGS.get(dest[1])
         if target_args is not None:
             pageref = dest[0]
-            # A missing or null coordinate is left to the page's edge
-            (targetx, targety) = (dest[i] if i is not None and i < len(dest) else None
-                                  for i in target_args)
 
             if not isinstance(pageref, (int, pdftypes.PDFObjRef)):
                 logger.warning("Unsupported pageref in outline: %s", pageref)
             else:
+                # A missing or null coordinate is left to the page's edge
+                (targetx, targety) = (dest[i] if i is not None and i < len(dest) else None
+                                      for i in target_args)
                 target = (targetx, targety)
                 if not all(v is None or isinstance(v, (int, float)) for v in target):
                     logger.warning("Unsupported target in outline: (%r, %r)", targetx, targety)
