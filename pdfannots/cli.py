@@ -7,7 +7,7 @@ from pdfminer.layout import LAParams
 
 from . import __doc__, __version__, process_file
 from .printer import Printer
-from .printer.markdown import MarkdownPrinter, GroupedMarkdownPrinter
+from .printer.markdown import MarkdownPrinter, GroupedMarkdownPrinter, PageMarkdownPrinter
 from .printer.json import JsonPrinter
 from .printer.csv import CsvPrinter
 
@@ -60,9 +60,15 @@ def parse_args() -> typ.Tuple[argparse.Namespace, LAParams]:
     mutex_group = g.add_mutually_exclusive_group()
     mutex_group.add_argument(
         "--no-group",
-        dest="group",
-        default=True, action="store_false",
+        dest="md_printer", default=GroupedMarkdownPrinter,
+        action="store_const", const=MarkdownPrinter,
         help="Emit annotations in order, don't group into sections."
+    )
+    mutex_group.add_argument(
+        "--group-by-page",
+        dest="md_printer", action="store_const", const=PageMarkdownPrinter,
+        help="Emit a page-by-page breakdown, with a heading for each annotated page "
+             "and unique ID for each annotation."
     )
     mutex_group.add_argument(
         "--group-by-color",
@@ -154,7 +160,7 @@ def main() -> None:
     printer: Printer
     if args.format == "md":
         mdargs = {k: getattr(args, k) for k in MD_FORMAT_ARGS}
-        printer = (GroupedMarkdownPrinter if args.group else MarkdownPrinter)(**mdargs)
+        printer = args.md_printer(**mdargs)
     elif args.format == "json":
         printer = JsonPrinter(
             remove_hyphens=args.remove_hyphens,
