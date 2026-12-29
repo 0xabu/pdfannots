@@ -315,6 +315,22 @@ class SwappedCorners(ExtractionTestBase):
         self.assertEqual(self.annots[0].boxes[0].get_coords(), (50, 250, 70, 270))
 
 
+class RotatedPages(ExtractionTestBase):
+    # Pages with /Rotate 0, 90, 180 and 270, and one whose /MediaBox does not start at
+    # (0, 0), each with a highlight over its first line, as in pdfplumber's
+    # annotations-rotated-90.pdf
+    filename = 'rotated-pages.pdf'
+
+    def test(self) -> None:
+        self.assertEqual([a.gettext() for a in self.annots], [
+            'Page 1, not rotated',
+            'Page 2, rotated by 90',
+            'Page 3, rotated by 180',
+            'Page 4, rotated by 270',
+            'Page 5, with its origin moved',
+        ])
+
+
 class DanglingOutlines(ExtractionTestBase):
     # A 3-page excerpt of a US FDA guidance document, from the ICDAR 2013 table
     # competition dataset. Its 5 outlines refer to pages that were not extracted.
@@ -329,6 +345,26 @@ class DanglingOutlines(ExtractionTestBase):
         with self.assertLogs('pdfannots', level='WARNING') as logs, path.open('rb') as f:
             pdfannots.process_file(f)
         self.assertEqual(sum('Ignoring outline' in line for line in logs.output), 5)
+
+
+class FitDestinations(ExtractionTestBase):
+    # One outline for each type of destination other than /XYZ, all on one page, an
+    # /XYZ destination without its top and zoom, as in pypdf's issue2236.pdf, and one
+    # whose left is the name /null instead of null, as in pypdf's Vitocal.pdf
+    filename = 'fit-destinations.pdf'
+
+    def test(self) -> None:
+        positions = {o.title: (o.pos.x, o.pos.y) for o in self.outlines if o.pos}
+        self.assertEqual(positions, {
+            'Fit': (0, 300),
+            'FitB': (0, 300),
+            'FitH': (0, 200),
+            'FitBH': (0, 150),
+            'FitV': (40, 300),
+            'FitR': (30, 120),
+            'XYZ': (60, 300),
+            'Invalid XYZ': (0, 300),
+        })
 
 
 class MissingNamedDestination(ExtractionTestBase):

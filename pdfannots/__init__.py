@@ -21,6 +21,7 @@ from pdfminer.psparser import PSLiteralTable, PSLiteral
 from pdfminer import pdftypes
 import pdfminer.settings
 import pdfminer.utils
+from pdfminer.utils import MATRIX_IDENTITY
 
 from .types import Page, Outline, AnnotationType, Annotation, Document, RGB
 from .utils import cleanup_text, decode_datetime
@@ -123,6 +124,21 @@ def _mkannotation(
                       in_reply_to_ref=in_reply_to, is_group_child=is_group)
 
 
+# The destination types are defined in the PDF reference (version 1.7), section 8.2.1
+DEST_TARGET_ARGS: typ.Dict[PSLiteral, typ.Tuple[typ.Optional[int], typ.Optional[int]]] = {
+    PSLiteralTable.intern(k): v for (k, v) in {
+        'XYZ': (2, 3),       # [page /XYZ left top zoom]
+        'Fit': (None, None),  # [page /Fit]
+        'FitB': (None, None),
+        'FitH': (None, 2),   # [page /FitH top]
+        'FitBH': (None, 2),
+        'FitV': (2, None),   # [page /FitV left]
+        'FitBV': (2, None),
+        'FitR': (2, 5),      # [page /FitR left bottom right top]
+    }.items()}
+"""Destination types, mapped to the indices of their left and top arguments, if any."""
+
+
 def _get_outlines(doc: PDFDocument) -> typ.Iterator[Outline]:
     """Retrieve a list of (unresolved) Outline objects for all recognised outlines in the PDF."""
 
@@ -152,23 +168,37 @@ def _get_outlines(doc: PDFDocument) -> typ.Iterator[Outline]:
             logger.warning("Ignoring outline '%s': its named destination is not defined", title)
             continue
 
-        # consider targets of the form [page /XYZ left top zoom]
-        if dest[1] is PSLiteralTable.intern('XYZ'):
-            (pageref, _, targetx, targety) = dest[:4]
+        # consider targets of the form [page /XYZ left top zoom], [page /FitH top], etc.
+        target_args = DEST_TARGET_ARGS.get(dest[1])
+        if target_args is not None:
+            pageref = dest[0]
 
             if not isinstance(pageref, (int, pdftypes.PDFObjRef)):
                 logger.warning("Unsupported pageref in outline: %s", pageref)
             else:
-                if targetx is None or targety is None:
-                    # Treat as a general reference to the page
-                    target = None
-                else:
-                    target = (targetx, targety)
-                    if not all(isinstance(v, (int, float)) for v in target):
-                        logger.warning("Unsupported target in outline: (%r, %r)", targetx, targety)
-                        target = None
+                # A missing or null coordinate is left to the page's edge
+                (targetx, targety) = (dest[i] if i is not None and i < len(dest) else None
+                                      for i in target_args)
+                target = (targetx, targety)
+                if not all(v is None or isinstance(v, (int, float)) for v in target):
+                    logger.warning("Unsupported target in outline: (%r, %r)", targetx, targety)
+                    target = (None, None)
 
                 yield Outline(title, pageref, target)
+
+
+class _PDFPageInterpreter(PDFPageInterpreter):
+    """
+    Page interpreter that lays out the page in its default user space.
+
+    pdfminer turns the page by its /Rotate and moves the origin of its /MediaBox to (0, 0),
+    but the boxes of annotations and the targets of outlines are given in default user space.
+    """
+
+    def process_page(self, page: PDFPage) -> None:
+        self.device.begin_page(page, MATRIX_IDENTITY)
+        self.render_contents(page.resources, page.contents, ctm=MATRIX_IDENTITY)
+        self.device.end_page(page)
 
 
 class _PDFProcessor(PDFLayoutAnalyzer):
@@ -381,7 +411,7 @@ def process_file(
     # Initialise PDFMiner state
     rsrcmgr = PDFResourceManager()
     device = _PDFProcessor(rsrcmgr, laparams)
-    interpreter = PDFPageInterpreter(rsrcmgr, device)
+    interpreter = _PDFPageInterpreter(rsrcmgr, device)
     parser = PDFParser(file)
     doc = PDFDocument(parser)
 
