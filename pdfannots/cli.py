@@ -60,22 +60,21 @@ def parse_args() -> typ.Tuple[argparse.Namespace, LAParams]:
     mutex_group = g.add_mutually_exclusive_group()
     mutex_group.add_argument(
         "--no-group",
-        dest="group",
-        default=True, action="store_false",
+        dest="md_printer", default=GroupedMarkdownPrinter,
+        action="store_const", const=MarkdownPrinter,
         help="Emit annotations in order, don't group into sections."
+    )
+    mutex_group.add_argument(
+        "--group-by-page",
+        dest="md_printer", action="store_const", const=PageMarkdownPrinter,
+        help="Emit a page-by-page breakdown, with a heading for each annotated page "
+             "and unique ID for each annotation."
     )
     mutex_group.add_argument(
         "--group-by-color",
         dest="group_by_color",
         default=False, action="store_true",
         help="Group highlights and comments by color in grouped output."
-    )
-    mutex_group.add_argument(
-        "--group-by-page",
-        dest="group_by_page",
-        default=False, action="store_true",
-        help="Emit a page-by-page breakdown, with a heading for each annotated page "
-             "and a unique number for each annotation."
     )
 
     g.add_argument("-s", "--sections", metavar="SEC", nargs="*",
@@ -161,12 +160,7 @@ def main() -> None:
     printer: Printer
     if args.format == "md":
         mdargs = {k: getattr(args, k) for k in MD_FORMAT_ARGS}
-        if args.group_by_page:
-            printer = PageMarkdownPrinter(**mdargs)
-        elif args.group:
-            printer = GroupedMarkdownPrinter(**mdargs)
-        else:
-            printer = MarkdownPrinter(**mdargs)
+        printer = args.md_printer(**mdargs)
     elif args.format == "json":
         printer = JsonPrinter(
             remove_hyphens=args.remove_hyphens,
