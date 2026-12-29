@@ -2,6 +2,7 @@ import argparse
 import logging
 import sys
 import typing as typ
+from dataclasses import dataclass
 
 from pdfminer.layout import LAParams
 
@@ -25,6 +26,34 @@ MD_FORMAT_ARGS = frozenset([
 """Names of arguments passed to the markdown printer."""
 
 
+_PageRange = typ.Tuple[int, typ.Optional[int]]
+"""Zero-based, half-open page range. A missing stop means the end of the file."""
+
+
+@dataclass(frozen=True)
+class _PageSelection:
+    ranges: typ.Tuple[_PageRange, ...]
+
+    def __contains__(self, pageno: object) -> bool:
+        return isinstance(pageno, int) and any(
+            start <= pageno and (stop is None or pageno < stop) for start, stop in self.ranges)
+
+
+def _parse_pages(spec: str) -> typ.List[_PageRange]:
+    """Convert comma-separated, one-based page numbers and inclusive ranges."""
+    ranges = []
+    for item in spec.split(','):
+        bounds = [s.strip() for s in item.split('-')]
+        if len(bounds) > 2 or not any(bounds) or any(s and not s.isdecimal() for s in bounds):
+            raise argparse.ArgumentTypeError(f"invalid page range: {item!r}")
+        first = int(bounds[0] or '1')
+        last = int(bounds[-1]) if bounds[-1] else None
+        if first < 1 or (last is not None and last < first):
+            raise argparse.ArgumentTypeError(f"invalid page range: {item!r}")
+        ranges.append((first - 1, last))
+    return ranges
+
+
 def _float_or_disabled(x: str) -> typ.Optional[float]:
     if x.lower().strip() == "disabled":
         return None
@@ -46,6 +75,10 @@ def parse_args() -> typ.Tuple[argparse.Namespace, LAParams]:
     g = p.add_argument_group('Basic options')
     g.add_argument("-p", "--progress", default=False, action="store_true",
                    help="Emit progress information to stderr.")
+    g.add_argument("--pages", metavar="PAGES", type=_parse_pages, action="extend",
+                   help="Extract annotations from these pages of each file. Use 1-based page "
+                        "numbers or inclusive ranges (e.g. 1,3-5,10- or -3). May be repeated. "
+                        "Use --pages=-3,5 for a list starting with a dash.")
     g.add_argument("-o", metavar="OUTFILE", type=argparse.FileType("w", encoding="utf-8"),
                    dest="output", default=sys.stdout, help="Output file (default is stdout).")
     g.add_argument("-n", "--cols", default=None, type=int, metavar="COLS", dest="cols",
@@ -143,6 +176,9 @@ def parse_args() -> typ.Tuple[argparse.Namespace, LAParams]:
 
     args = p.parse_args()
 
+    if args.pages is not None:
+        args.pages = _PageSelection(tuple(args.pages))
+
     # Propagate parsed layout parameters back to LAParams object
     for param in ("line_overlap", "char_margin", "word_margin", "line_margin",
                   "boxes_flow", "detect_vertical", "all_texts"):
@@ -178,6 +214,7 @@ def main() -> None:
     for file in args.input:
         doc = process_file(
             file,
+            pages=args.pages,
             columns_per_page=args.cols,
             emit_progress_to=(sys.stderr if args.progress else None),
             laparams=laparams)

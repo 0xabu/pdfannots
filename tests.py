@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+import argparse
 import csv
 import functools
 import io
@@ -7,14 +8,17 @@ import json
 import operator
 import pathlib
 import re
+import subprocess
 import sys
 import typing as typ
 import unittest
 from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 
 import pdfminer.layout
 
 import pdfannots
+import pdfannots.cli
 import pdfannots.utils
 from pdfannots.types import AnnotationType
 from pdfannots.printer.markdown import (
@@ -36,6 +40,86 @@ class UnitTests(unittest.TestCase):
         for dts, expected in datas:
             dt = pdfannots.utils.decode_datetime(dts)
             self.assertEqual(dt, expected)
+
+
+class PageSelectionTests(unittest.TestCase):
+    path = pathlib.Path(__file__).parent / 'tests' / 'hotos17.pdf'
+
+    def test_parse_pages(self) -> None:
+        for spec, expected in [
+            ('1', [1]), ('1,3,5', [1, 3, 5]), ('2-4', [2, 3, 4]),
+            ('-3', [1, 2, 3]), ('3-', [3, 4, 5, 6, 7]),
+            ('1, 3-5, 4-6', [1, 3, 4, 5, 6]), ('5,2-4,3,5', [2, 3, 4, 5]),
+            (' 2 - 2 , 6- ', [2, 6, 7]), ('1,3-5,10-', [1, 3, 4, 5]),
+        ]:
+            with self.subTest(spec=spec):
+                with patch.object(sys, 'argv', ['pdfannots', '--pages', spec, str(self.path)]):
+                    args, _ = pdfannots.cli.parse_args()
+                    args.input[0].close()
+                self.assertEqual([i + 1 for i in range(7) if i in args.pages], expected)
+
+    def test_invalid_pages(self) -> None:
+        for spec in ('', ' ', '0', '-0', '0-3', '3-0', '5-2', 'abc', '1,,2', ',1', '1,',
+                     '-', '1-2-3', '1--3', '--3', '1.5', '1 2'):
+            with self.subTest(spec=spec), self.assertRaises(argparse.ArgumentTypeError):
+                pdfannots.cli._parse_pages(spec)
+
+    def test_skipped_pages(self) -> None:
+        interpreter = pdfannots._PDFPageInterpreter
+        with self.path.open('rb') as f, \
+                patch.object(interpreter, 'process_page', autospec=True,
+                             side_effect=interpreter.process_page) as layout, \
+                patch('pdfannots._mkannotation', wraps=pdfannots._mkannotation) as make_annot:
+            doc = pdfannots.process_file(f, pages={1})
+
+        self.assertEqual([p.pageno for p in doc.pages], list(range(8)))
+        self.assertEqual([len(p.annots) for p in doc.pages], [0, 4, 0, 0, 0, 0, 0, 0])
+        self.assertEqual({call.args[1].pageno for call in make_annot.call_args_list}, {1})
+        layout.assert_called_once()
+        self.assertEqual(layout.call_args.args[1].pageid, doc.pages[1].objid)
+
+        # All four highlights on page 2 are under the last heading on page 1.
+        text = ''.join(MarkdownPrinter().print_file(self.path.name, doc))
+        self.assertEqual(text.count('Page #2 (Background: x86 extensions)'), 4)
+        self.assertIn('TSX launched', text)
+
+    def test_page_labels(self) -> None:
+        # The test PDFs have no page labels of their own.
+        with self.path.open('rb') as f, \
+                patch('pdfminer.pdfdocument.PDFDocument.get_page_labels',
+                      return_value=iter('abcdefgh')):
+            doc = pdfannots.process_file(f, pages=range(1, 2))
+        self.assertEqual(doc.pages[1].label, 'b')
+
+    def test_no_matching_pages(self) -> None:
+        for pages in (range(49, 60), ()):
+            with self.subTest(pages=pages), self.path.open('rb') as f:
+                doc = pdfannots.process_file(f, pages=pages)
+                self.assertEqual(list(doc.iter_annots()), [])
+
+    def run_cli(self, *args: str) -> 'subprocess.CompletedProcess[str]':
+        return subprocess.run([sys.executable, '-X', 'utf8', '-m', 'pdfannots', *args],
+                              cwd=self.path.parent.parent, capture_output=True, encoding='utf-8',
+                              check=True)
+
+    def test_markdown_progress(self) -> None:
+        result = self.run_cli('--pages', '2', '-p', '--page-number-offset', '10',
+                              'tests/hotos17.pdf')
+        # Only the selected page is reported, with no warnings about skipped outlines.
+        self.assertEqual(result.stderr, 'tests/hotos17.pdf 2\n')
+        self.assertEqual(result.stdout.count('Page #12 (Background: x86 extensions)'), 4)
+
+    def test_json(self) -> None:
+        result = self.run_cli('-f', 'json', '--pages=-2,5', '--pages', '2-3,5-100',
+                              'tests/rotated-pages.pdf')
+        self.assertEqual([a['page'] for a in json.loads(result.stdout)], [1, 2, 3, 5])
+
+    def test_csv_multiple_files(self) -> None:
+        first, second = 'tests/word2column.pdf', 'tests/rotated-pages.pdf'
+        result = self.run_cli('-f', 'csv', '--pages', '2-', first, second)
+        rows = csv.DictReader(io.StringIO(result.stdout))
+        self.assertEqual([(r['filename'], r['page']) for r in rows],
+                         [(first, '2')] * 3 + [(second, str(i)) for i in range(2, 6)])
 
 
 class ExtractionTestBase(unittest.TestCase):
