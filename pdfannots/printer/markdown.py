@@ -4,7 +4,7 @@ import textwrap
 import typing as typ
 
 from . import Printer
-from ..types import RGB, AnnotationType, Pos, Page, Annotation, Document
+from ..types import RGB, AnnotationType, Pos, Annotation, Document
 
 logger = logging.getLogger('pdfannots')
 
@@ -475,17 +475,23 @@ class PageMarkdownPrinter(MarkdownPrinter):
         # Numbering restarts for each document
         self._annot_count = 0
 
-        # Group annotations by page, preserving document order
-        pages: typ.Dict[int, typ.Tuple[Page, typ.List[str]]] = {}
-        for a in document.iter_annots():
-            assert a.pos is not None
-            formatted = self.format_annot(a, document, a.subtype.name)
-            if formatted:
-                pages.setdefault(a.pos.page.pageno, (a.pos.page, []))[1].append(formatted)
+        first = True
+        for page in document.pages:
+            body = []
+            for a in page.annots:
+                # Same filter as Document.iter_annots(): primary annotations only
+                if a.is_group_child or a.in_reply_to:
+                    continue
+                formatted = self.format_annot(a, document, a.subtype.name)
+                if formatted:
+                    body.append(formatted)
 
-        for i, (page, body) in enumerate(pages.values()):
+            if not body:
+                continue
+
             heading = page.format_name(
                 use_label=self.use_page_labels,
                 page_number_offset=self.page_number_offset).title()
-            yield ('\n' if i else '') + '## ' + heading + '\n'
+            yield ('' if first else '\n') + '## ' + heading + '\n'
             yield from body
+            first = False
