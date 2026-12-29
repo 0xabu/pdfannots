@@ -394,6 +394,7 @@ class _PDFProcessor(PDFLayoutAnalyzer):
 def process_file(
     file: typ.BinaryIO,
     *,  # Subsequent arguments are keyword-only
+    pages: typ.Optional[typ.Container[int]] = None,
     columns_per_page: typ.Optional[int] = None,
     emit_progress_to: typ.Optional[typ.TextIO] = None,
     laparams: LAParams = LAParams()
@@ -403,6 +404,8 @@ def process_file(
 
     Arguments:
         file                Handle to PDF file
+        pages               Zero-based page numbers to extract annotations from (default: all).
+                            All pages and their outlines are retained in the returned document.
         columns_per_page    If set, overrides PDF Miner's layout detect with a fixed page layout
         emit_progress_to    If set, file handle (e.g. sys.stderr) to which progress is reported
         laparams            PDF Miner layout parameters
@@ -443,8 +446,6 @@ def process_file(
     # Iterate over all the pages, constructing page objects.
     result = Document()
     for (pageno, pdfpage) in enumerate(PDFPage.create_pages(doc)):
-        emit_progress(" %d" % (pageno + 1))
-
         page = Page(pageno, pdfpage.pageid, pdfpage.label, pdfpage.mediabox, columns_per_page)
         result.pages.append(page)
 
@@ -454,6 +455,14 @@ def process_file(
                   + outlines_by_pageno.pop(pageno, [])):
             o.resolve(page)
             page.outlines.append(o)
+
+        if pages is not None and pageno not in pages:
+            # Later annotations may refer back to these outlines. Sort by position
+            # without running layout analysis on the skipped page.
+            page.outlines.sort()
+            continue
+
+        emit_progress(" %d" % (pageno + 1))
 
         # Dict from object ID (in the ObjRef) to Annotation object
         # This is used while post-processing to resolve inter-annotation references
